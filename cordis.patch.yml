@@ -1,0 +1,6 @@
+# Register the AStudio provider into this DSH profile without changing the
+# profile's current default model. Sign-in happens through the plugin's own
+# WeChat QR flow, so no desktop app is required.
+- insert:
+    - id: llm-astudio
+      name: dsh-connect-astudio
