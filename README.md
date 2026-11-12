@@ -39,14 +39,37 @@ dsh plugin --profile <你的 profile> add "C:\Users\22390\Desktop\dsh-plugins\ds
 | 模型隐藏开关 | 行配置页：勾选/取消，写回 `disabledModels`，立即生效 |
 | 输入框积分徽标 | 选中 AStudio 模型时出现，点开才请求积分；含今日 token 用量与调用次数 |
 | 每日积分领取 | **自动**：启动后 15 秒一次，之后每天北京时间 0 点自动领；也可手动点按钮。当天领过按钮即变灰不可点 |
-| 图片输入 | 未启用（目录里 `input_modalities` 不含 image 的模型只收文本） |
+| 图片输入 | 已接通但几乎无用：目录里只有 GLM-5.3-Flash 真能读图（实测认出颜色），Kimi-K2.8 声明支持但不出正文，其余模型 `input_modalities` 只有 `text`，传图会 400 或答非所问 |
 | 上下文窗口 | 取目录里的真实值（1M / 262K / 256K），不再兜底 |
+
+## 计费：为什么不扣积分
+
+**实测结论：插件调模型不扣 AStudio 积分。**
+
+2026-11-12 实测，V4-Flash 连发两轮（237 + 210 tokens），前后余额都是 6191，`activityBalance` 也没动，等 8 秒复读仍是 6191。
+
+原因是积分**不在模型网关上扣**。客户端日志显示扣费是一个独立调用：
+
+```
+[turn-points] turn billing request started
+  requestUrl="https://astronstudio-api-volces-prod.xf-yun.com/v1/billing/turns/complete"
+[acode] turn billing operation succeeded chargedPoints=2
+  deductions=[{ assetCode: 'GENERAL_POINTS', amount: 2 }]
+```
+
+桌面端的 acode 运行时在**一轮对话结束后**带着 `turnId` 和历史记录自报用量，服务端据此跑 `DirectPointsGateway.settle()` 记账。插件不产生 turn，也不调用那个接口，所以网关只认 token、不认积分。
+
+三点必须知道：
+
+1. **不等于免费**：上游 token 照常消耗，只是不进 AStudio 那本账。
+2. **这是通道特性，不是漏洞设计**：上游随时可以把计量下沉到网关（改成按 uid / token 记账），那天起这条通道会立刻开始扣费，插件不需要改任何代码。
+3. **不要试图「补上报」**：`turnId` / `thread_id` / `call_ids` 只有 acode 运行时能产出，拼一份假的只会进审计表。
 
 ## 已知边界
 
 - **会话来自网页身份**：上游若对网页会话加签名或设备指纹，扫码登录会失效；已保存的会话仍可用到过期。
-- **插件调用不扣 AStudio 积分**：积分由客户端按 turn 自报结算，插件不产生 turn。反过来说，插件这条通道也不进账本。
 - **模型可用性取决于账号**：目录列出 10 个，实际能不能调由账号决定；被拒时网关回 404 `model_not_found` 或 403，插件原样报出。
+- **Kimi-K2.8 不可用**：能调通、有 usage，但只输出 reasoning，`output_text` 恒为空（各种 effort / max_output_tokens 都试过）。建议在行配置页关掉。
 - 只验证过 Windows；`ASTUDIO_STATE_DIR` 可改会话文件目录。
 
 ## 会话文件
