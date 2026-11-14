@@ -8,6 +8,12 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { ASTUDIO_ENTRY_ID, ASTUDIO_PACKAGE } from '../entry-id.ts'
 import { AstudioPluginPage } from './AstudioPluginPage.tsx'
 import { AstudioRowConfig } from './AstudioRowConfig.tsx'
+
+/**
+ * 页组件对外导出：`dsh-connect-hub` 通过 `dsh.client.external` + `require` 复用它。
+ * 本插件自己的注册行为不受影响。
+ */
+export { AstudioPluginPage } from './AstudioPluginPage.tsx'
 import { AstudioComposerBadge } from './AstudioComposerBadge.tsx'
 import { en, zh } from './locales.ts'
 import type { AstudioSettingsKey } from './locales.ts'
