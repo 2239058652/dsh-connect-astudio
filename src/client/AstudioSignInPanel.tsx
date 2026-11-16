@@ -1,15 +1,19 @@
 /**
- * WeChat QR sign-in panel.
+ * Sign-in panel: WeChat QR, or a pasted cookie pair.
  *
  * The host mints the QR image and polls WeChat SSO; this component only asks
  * for a ticket, polls the host's copy of the ticket, and reports the result.
  * No session or key material reaches the browser.
+ *
+ * The paste path exists for accounts that sign in by phone code instead of
+ * WeChat: that flow is gated by a Geetest challenge the plugin cannot solve, so
+ * the user signs in in a browser and hands over the resulting cookie pair.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
-import { ASTUDIO_QR_POLL_PATH, ASTUDIO_QR_START_PATH } from '../status-paths.ts'
+import { ASTUDIO_PASTE_PATH, ASTUDIO_QR_POLL_PATH, ASTUDIO_QR_START_PATH } from '../status-paths.ts'
 import type { AstudioQrStart, AstudioWebAccount } from '../status-paths.ts'
 import type { Translate } from './use-astudio-status.ts'
 import { CSS } from './card-css.ts'
@@ -59,6 +63,9 @@ export function AstudioSignInPanel({ t, onSignedIn }: AstudioSignInPanelProps): 
   const [ticket, setTicket] = useState<AstudioQrStart | undefined>(undefined)
   const [accounts, setAccounts] = useState<AstudioWebAccount[]>([])
   const [error, setError] = useState<string | undefined>(undefined)
+  const [cookie, setCookie] = useState('')
+  const [pasting, setPasting] = useState(false)
+  const [pasteError, setPasteError] = useState<string | undefined>(undefined)
   const mounted = useRef(true)
 
   useEffect(() => {
@@ -137,6 +144,35 @@ export function AstudioSignInPanel({ t, onSignedIn }: AstudioSignInPanelProps): 
     return () => { window.clearInterval(timer) }
   }, [phase, poll, ticket])
 
+  const paste = useCallback(async (): Promise<void> => {
+    const value = cookie.trim()
+    if (value === '') return
+    setPasting(true)
+    setPasteError(undefined)
+    try {
+      const response = await fetch(ASTUDIO_PASTE_PATH, {
+        method: 'POST',
+        headers: { accept: 'application/json', 'content-type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ cookie: value }),
+      })
+      const reply = await response.json().catch(() => undefined) as
+        | { ok?: boolean, accountId?: string, nickname?: string, error?: string }
+        | undefined
+      if (!response.ok || reply?.ok !== true) {
+        throw new Error(reply?.error ?? `HTTP ${response.status}`)
+      }
+      setCookie('')
+      onSignedIn(typeof reply.nickname === 'string' ? reply.nickname : reply.accountId)
+    } catch (failure: unknown) {
+      if (!mounted.current) return
+      const message = failure instanceof Error ? failure.message : String(failure)
+      setPasteError(message === 'cookie-missing-fields' ? t('pasteMissingFields') : t('signInFailed', { message }))
+    } finally {
+      if (mounted.current) setPasting(false)
+    }
+  }, [cookie, onSignedIn, t])
+
   return (
     <div className={CSS.section}>
       <h3 className={CSS.heading}>{t('signInHeading')}</h3>
@@ -180,6 +216,36 @@ export function AstudioSignInPanel({ t, onSignedIn }: AstudioSignInPanelProps): 
         )
         : null}
       {error === undefined ? null : <p className={CSS.error}>{error}</p>}
+
+      <div className={CSS.section}>
+        <h3 className={CSS.heading}>{t('pasteHeading')}</h3>
+        <p className={CSS.hint}>{t('pasteHint')}</p>
+        <div className={CSS.field}>
+          <label className={CSS.fieldLabel} htmlFor="dlc-paste-cookie">{t('pasteLabel')}</label>
+          <input
+            id="dlc-paste-cookie"
+            className={CSS.input}
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="ssoSessionId=…; account_id=…"
+            value={cookie}
+            disabled={pasting}
+            onChange={event => { setCookie(event.target.value) }}
+          />
+        </div>
+        <div className={CSS.actions}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={pasting || cookie.trim() === ''}
+            onClick={() => void paste()}
+          >
+            {pasting ? t('pasteBusy') : t('pasteSubmit')}
+          </Button>
+        </div>
+        {pasteError === undefined ? null : <p className={CSS.error}>{pasteError}</p>}
+      </div>
     </div>
   )
 }

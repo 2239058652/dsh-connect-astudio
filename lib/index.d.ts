@@ -76,6 +76,8 @@ declare const ASTUDIO_STATUS_PATH = "/plugins/dsh-connect-astudio/status";
 declare const ASTUDIO_QR_START_PATH = "/plugins/dsh-connect-astudio/qr/start";
 /** WeChat QR sign-in: read a ticket's scan state. */
 declare const ASTUDIO_QR_POLL_PATH = "/plugins/dsh-connect-astudio/qr/poll";
+/** Adopt a session from a pasted cookie pair (phone-code sign-in without WeChat). */
+declare const ASTUDIO_PASTE_PATH = "/plugins/dsh-connect-astudio/session/paste";
 /** Drop the stored session. */
 declare const ASTUDIO_LOGOUT_PATH = "/plugins/dsh-connect-astudio/logout";
 /** Collect today's daily-login points. */
@@ -227,6 +229,33 @@ type QrPollResult = {
   status: 'authenticated';
   session: StoredAstudioSession;
 };
+/** What a pasted cookie string yielded. */
+interface AstudioPastedSession {
+  ssoSessionId: string;
+  accountId: string;
+}
+/**
+ * Pull a session out of whatever the user pasted.
+ *
+ * Accepts a whole `Cookie:` header, the console's `authorization` value
+ * (`ssoSessionId=…; account_id=…`), the two lines copied out of DevTools'
+ * application pane, or a URL segment left in the address bar after sign-in
+ * (`…?ssoSessionId=…&account_id=…`). Anything else is rejected rather than
+ * guessed at: an incomplete pair would only fail later, at the token call.
+ *
+ * @returns the pair, or `undefined` when either half is missing or malformed.
+ */
+declare function parsePastedSession(input: string): AstudioPastedSession | undefined;
+/**
+ * Turn a pasted cookie pair into a working session.
+ *
+ * `/auth/bearer-token` doubles as the proof: a session the account API accepts
+ * is one whose JWT it will mint, so a stale paste fails here instead of on the
+ * first conversation.
+ *
+ * @throws {AstudioSessionRejected} when the account API refuses the pair.
+ */
+declare function sessionFromPasted(pasted: AstudioPastedSession, nickname?: string): Promise<StoredAstudioSession>;
 //#endregion
 //#region src/catalog.d.ts
 declare class AstudioCatalog {
@@ -319,12 +348,18 @@ declare function loopbackOrigin(value: string | undefined): boolean;
 interface AstudioLoginRouteOptions {
   start: () => Promise<AstudioQrStart | undefined>;
   poll: (fd: string, accountId?: string) => Promise<QrPollResult>;
+  /** Adopt a pasted cookie pair; rejects with a message the page can show. */
+  paste: (input: string) => Promise<{
+    accountId: string;
+    nickname?: string;
+  }>;
   logout: () => Promise<void>;
 }
 /** The sign-in routes' handlers, extracted so tests can mount them bare. */
 declare function astudioLoginHandlers(deps: AstudioLoginRouteOptions): {
   start: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
   poll: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+  paste: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
   logout: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
 };
 /** Mount the sign-in routes on an optional webServer context. */
@@ -392,4 +427,4 @@ interface ConfigShape {
 }
 declare function apply(ctx: Context, config?: ConfigShape): void;
 //#endregion
-export { ASTUDIO_ACCOUNT_BASE, ASTUDIO_BACKEND_ORIGIN, ASTUDIO_CATALOG_URL, ASTUDIO_CLAIM_PATH, ASTUDIO_ENTRY_ID, ASTUDIO_GATEWAY_URL, ASTUDIO_LOGOUT_PATH, ASTUDIO_PACKAGE, ASTUDIO_PROVIDER, ASTUDIO_QR_POLL_PATH, ASTUDIO_QR_START_PATH, ASTUDIO_SSO_BASE, ASTUDIO_STATE_DIR_ENV, ASTUDIO_STATUS_PATH, type AstudioAdapter, AstudioCatalog, type AstudioLoginRouteOptions, type AstudioModel, type AstudioQrPoll, type AstudioQrStart, AstudioSessionRejected, type AstudioShim, type AstudioShimOptions, type AstudioStatusRouteOptions, type AstudioWebModel, type AstudioWebPoints, type AstudioWebStatus, Config, ConfigShape, type StoredAstudioSession, apply, astudioLoginHandlers, astudioSessionPath, astudioStatusHandler, astudioWebStatus, createAstudioAdapter, createAstudioShim, fetchModelBearerToken, inject, jwtExpiresAt, loopbackHost, loopbackOrigin, name, parseCatalog, readAstudioSession, registerAstudioLoginRoutes, registerAstudioStatusRoute, writeAstudioSession };
+export { ASTUDIO_ACCOUNT_BASE, ASTUDIO_BACKEND_ORIGIN, ASTUDIO_CATALOG_URL, ASTUDIO_CLAIM_PATH, ASTUDIO_ENTRY_ID, ASTUDIO_GATEWAY_URL, ASTUDIO_LOGOUT_PATH, ASTUDIO_PACKAGE, ASTUDIO_PASTE_PATH, ASTUDIO_PROVIDER, ASTUDIO_QR_POLL_PATH, ASTUDIO_QR_START_PATH, ASTUDIO_SSO_BASE, ASTUDIO_STATE_DIR_ENV, ASTUDIO_STATUS_PATH, type AstudioAdapter, AstudioCatalog, type AstudioLoginRouteOptions, type AstudioModel, type AstudioPastedSession, type AstudioQrPoll, type AstudioQrStart, AstudioSessionRejected, type AstudioShim, type AstudioShimOptions, type AstudioStatusRouteOptions, type AstudioWebModel, type AstudioWebPoints, type AstudioWebStatus, Config, ConfigShape, type StoredAstudioSession, apply, astudioLoginHandlers, astudioSessionPath, astudioStatusHandler, astudioWebStatus, createAstudioAdapter, createAstudioShim, fetchModelBearerToken, inject, jwtExpiresAt, loopbackHost, loopbackOrigin, name, parseCatalog, parsePastedSession, readAstudioSession, registerAstudioLoginRoutes, registerAstudioStatusRoute, sessionFromPasted, writeAstudioSession };

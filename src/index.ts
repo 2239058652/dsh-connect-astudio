@@ -17,7 +17,9 @@ import {
   fetchModelBearerToken,
   fetchPoints,
   jwtExpiresAt,
+  parsePastedSession,
   pollQr,
+  sessionFromPasted,
   startQr,
 } from './account.ts'
 import { registerAstudioStatusRoute } from './web-status.ts'
@@ -350,6 +352,30 @@ export function apply(ctx: Context, config: ConfigShape = {}): void {
       catalog.clear()
       void reapply?.()
     },
+    // Phone-code sign-in happens in a browser the plugin cannot drive, so the
+    // user pastes the cookie pair instead. The token call inside is what proves
+    // the pair works.
+    paste: async (cookie: string) => {
+      const pasted = parsePastedSession(cookie)
+      if (pasted === undefined) throw new Error('cookie-missing-fields')
+      const adopted = await sessionFromPasted(pasted)
+      session = adopted
+      sessionLoaded = true
+      pointsAt = 0
+      dailyAt = 0
+      await persist(adopted)
+      try {
+        catalog.accept(await fetchCatalog(adopted.modelBearerToken ?? await currentModelToken(adopted)))
+      } catch {
+        // A catalog read failing right after a successful token mint is
+        // transient; `reapply` below gets another chance.
+      }
+      void reapply?.()
+      return {
+        accountId: adopted.accountId,
+        ...adopted.nickname === undefined ? {} : { nickname: adopted.nickname },
+      }
+    },
   }))
 
   // Daily-login points. The claim is a write on the account (the desktop app's
@@ -496,6 +522,9 @@ export {
   fetchModelBearerToken,
   jwtExpiresAt,
   parseCatalog,
+  parsePastedSession,
+  sessionFromPasted,
+  type AstudioPastedSession,
 } from './account.ts'
 export { loopbackHost, loopbackOrigin } from './loopback.ts'
 export {
@@ -508,6 +537,7 @@ export {
 export {
   ASTUDIO_CLAIM_PATH,
   ASTUDIO_LOGOUT_PATH,
+  ASTUDIO_PASTE_PATH,
   ASTUDIO_QR_POLL_PATH,
   ASTUDIO_QR_START_PATH,
   ASTUDIO_STATUS_PATH,

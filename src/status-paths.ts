@@ -9,6 +9,9 @@ export const ASTUDIO_QR_START_PATH = '/plugins/dsh-connect-astudio/qr/start'
 /** WeChat QR sign-in: read a ticket's scan state. */
 export const ASTUDIO_QR_POLL_PATH = '/plugins/dsh-connect-astudio/qr/poll'
 
+/** Adopt a session from a pasted cookie pair (phone-code sign-in without WeChat). */
+export const ASTUDIO_PASTE_PATH = '/plugins/dsh-connect-astudio/session/paste'
+
 /** Drop the stored session. */
 export const ASTUDIO_LOGOUT_PATH = '/plugins/dsh-connect-astudio/logout'
 

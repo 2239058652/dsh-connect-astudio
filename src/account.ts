@@ -536,6 +536,76 @@ export type QrPollResult =
   | { status: 'select-account'; accounts: AstudioWebAccount[] }
   | { status: 'authenticated'; session: StoredAstudioSession }
 
+/** What a pasted cookie string yielded. */
+export interface AstudioPastedSession {
+  ssoSessionId: string
+  accountId: string
+}
+
+/** `ssoSessionId` is a UUID; this is the only shape the SSO issues. */
+const SSO_SESSION_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
+
+/** `account_id` is a plain decimal account number. */
+const ACCOUNT_ID_PATTERN = /^[1-9][0-9]{0,18}$/u
+
+/**
+ * Pull a session out of whatever the user pasted.
+ *
+ * Accepts a whole `Cookie:` header, the console's `authorization` value
+ * (`ssoSessionId=…; account_id=…`), the two lines copied out of DevTools'
+ * application pane, or a URL segment left in the address bar after sign-in
+ * (`…?ssoSessionId=…&account_id=…`). Anything else is rejected rather than
+ * guessed at: an incomplete pair would only fail later, at the token call.
+ *
+ * @returns the pair, or `undefined` when either half is missing or malformed.
+ */
+export function parsePastedSession(input: string): AstudioPastedSession | undefined {
+  const read = (names: readonly string[]): string | undefined => {
+    for (const name of names) {
+      // Separators seen in practice: `=` (Cookie header, URL query, the
+      // console's authorization value) and whitespace/tab/newline (the
+      // Application pane's name-value grid, which copies as two lines).
+      const found = new RegExp(`(?:^|[^A-Za-z0-9_-])${name}\\s*[=:]\\s*"?([^;\\s"&]+)`, 'iu').exec(input)
+        ?? new RegExp(`(?:^|[^A-Za-z0-9_-])${name}\\s+"?([^;\\s"&]+)`, 'iu').exec(input)
+      if (found?.[1] !== undefined && found[1].trim() !== '') return found[1].trim()
+    }
+    return undefined
+  }
+  const ssoSessionId = read(['ssoSessionId', 'sso_sessionid'])
+  const accountId = read(['account_id', 'accountId'])
+  if (ssoSessionId === undefined || accountId === undefined) return undefined
+  if (!SSO_SESSION_PATTERN.test(ssoSessionId)) return undefined
+  if (!ACCOUNT_ID_PATTERN.test(accountId)) return undefined
+  return { ssoSessionId, accountId }
+}
+
+/**
+ * Turn a pasted cookie pair into a working session.
+ *
+ * `/auth/bearer-token` doubles as the proof: a session the account API accepts
+ * is one whose JWT it will mint, so a stale paste fails here instead of on the
+ * first conversation.
+ *
+ * @throws {AstudioSessionRejected} when the account API refuses the pair.
+ */
+export async function sessionFromPasted(
+  pasted: AstudioPastedSession,
+  nickname?: string,
+): Promise<StoredAstudioSession> {
+  const base: StoredAstudioSession = {
+    ssoSessionId: pasted.ssoSessionId,
+    accountId: pasted.accountId,
+    ...nickname === undefined || nickname.trim() === '' ? {} : { nickname: nickname.trim() },
+  }
+  const token = await fetchModelBearerToken(base)
+  const expiresAt = jwtExpiresAt(token)
+  return {
+    ...base,
+    modelBearerToken: token,
+    ...expiresAt === undefined ? {} : { modelTokenExpiresAt: expiresAt },
+  }
+}
+
 /**
  * Read a ticket's scan state once.
  *
