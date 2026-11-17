@@ -57,6 +57,10 @@ export const CSS = {
   tableHeader: 'dlc_tableHeader',
   tableRow: 'dlc_tableRow',
   tableCell: 'dlc_tableCell',
+  tableId: 'dlc_tableId',
+  tableYes: 'dlc_tableYes',
+  tableRowOff: 'dlc_tableRowOff',
+  tableSwitch: 'dlc_tableSwitch',
   dash: 'dlc_dash',
   page: 'dlc_page',
   panel: 'dlc_panel',
@@ -141,23 +145,29 @@ const STYLESHEET = `
 .dlc_tab:hover{background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary)}
 .dlc_tabActive{background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-primary)}
 .dlc_ctx{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:1.5;white-space:nowrap;font-variant-numeric:tabular-nums}
-/* Models tab as a grid table: name / context / billing land in their own
-   columns; image generators simply sort last instead of carrying a type
-   chip, so the name column keeps the full width. The table is a vertical
-   stack of per-row grids — the row grids share the same three-column track,
-   which is what keeps header and rows aligned. */
-.dlc_table{--dlc-cols:minmax(0,1fr) 84px 96px;margin:8px 0 0;display:flex;flex-direction:column}
-.dlc_tableHeader{align-items:center;display:grid;color:var(--dsw-alias-label-tertiary);font-size:12px;font-weight:500;line-height:1.5;padding:8px;text-align:left;column-gap:12px;grid-template-columns:var(--dlc-cols)}
-.dlc_tableRow{align-items:center;display:grid;border-bottom:.5px solid var(--dsw-alias-border-l2);padding:5px 8px;column-gap:12px;grid-template-columns:var(--dlc-cols)}
+/* The model table's column track is set inline by the component that renders
+   its cells (GRID in AstudioAccountPanel), so a stale stylesheet from an
+   earlier build cannot reflow the rows. These rules own only the shared chrome. */
+.dlc_table{margin:8px 0 0;display:flex;flex-direction:column}
+.dlc_tableHeader{align-items:center;display:grid;color:var(--dsw-alias-label-tertiary);font-size:12px;font-weight:500;line-height:1.5;padding:8px 8px;text-align:left;column-gap:12px}
+.dlc_tableRow{align-items:center;display:grid;border-bottom:.5px solid var(--dsw-alias-border-l2);padding:5px 8px;column-gap:12px}
 .dlc_tableRow:last-child{border-bottom:0}
-.dlc_tableCell{align-items:center;display:flex;gap:6px;min-width:0;text-align:left;justify-content:flex-start}
-.dlc_tableCell>.dlc_listName{flex:1 1 auto;min-width:0;overflow-wrap:anywhere;white-space:normal}
-/* Context and billing are numbers, so their cells — and the header cells above
-   them — hug the right edge. The header spans need the flex context too, or
-   justify-content would have no effect on them. */
+.dlc_tableCell{align-items:center;display:flex;gap:6px;min-width:0;text-align:left;justify-content:flex-start;overflow:hidden}
+.dlc_tableId{color:var(--dsw-alias-label-primary);font-size:12px;line-height:1.5;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.dlc_tableYes{color:var(--dsw-alias-state-business-primary);font-size:13px;line-height:1.5}
+.dlc_tableCell>.dlc_listName{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Numeric and enumerated columns hug the right edge, as in the reference list;
+   the header spans need the flex context too or justify-content has no effect. */
 .dlc_tableHeader>span{align-items:center;display:flex;min-width:0}
 .dlc_tableHeader>span+span{align-items:center;display:flex;min-width:0;justify-content:flex-end}
 .dlc_tableRow>.dlc_tableCell+span,.dlc_tableRow>.dlc_tableCell+.dlc_tableCell{justify-content:flex-end}
+/* The switch column is a control, not a figure, so it centres instead of
+   hugging the right edge like the numeric columns before it. */
+.dlc_tableHeader>span:last-child,.dlc_tableRow>.dlc_tableCell:last-child{justify-content:center}
+/* A hidden row stays listed, dimmed, so the switch that hid it stays reachable. */
+.dlc_tableRowOff>.dlc_tableCell:not(:last-child){opacity:.45}
+.dlc_tableCell>.dlc_tableSwitch{flex:none;width:15px;height:15px;margin:0;accent-color:var(--dsw-alias-brand-primary);cursor:pointer}
+.dlc_tableCell>.dlc_tableSwitch:disabled{cursor:not-allowed;opacity:.5}
 .dlc_dash{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:1.5}
 /* DSH 0.2.x has no single card shell to copy: the bundle page, the row page
    and the provider-card seat are three different hosts, so the contributions
@@ -223,10 +233,20 @@ const STYLESHEET = `
  * Called at module scope, so it runs while the module loader materializes this
  * bundle — the same moment the official bundles inject theirs, which is what
  * lets the loader inventory and dispose the tag with the module.
+ *
+ * An existing tag is refreshed in place rather than trusted: a client-module
+ * reload re-runs this file while the previous instance's tag is still in the
+ * document, and returning early there pairs new markup with the old rules —
+ * which reads as a broken layout, not as a stale stylesheet.
  */
 export function ensureAstudioCardStyles(): void {
   if (typeof document === 'undefined') return
-  if (document.querySelector(`style[data-plugin-css=${JSON.stringify(STYLE_TAG_ID)}]`) !== null) return
+  const selector = `style[data-plugin-css=${JSON.stringify(STYLE_TAG_ID)}]`
+  const existing = document.querySelector(selector)
+  if (existing !== null) {
+    if (existing.textContent !== STYLESHEET) existing.textContent = STYLESHEET
+    return
+  }
   const tag = document.createElement('style')
   tag.dataset.plugin = 'dsh-connect-astudio'
   tag.dataset.pluginCss = STYLE_TAG_ID

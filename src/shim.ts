@@ -12,6 +12,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
+import { StringDecoder } from 'node:string_decoder'
 import { ASTUDIO_GATEWAY_URL } from './account.ts'
 import type { AstudioCatalog } from './catalog.ts'
 import { loopbackHost, loopbackOrigin } from './loopback.ts'
@@ -71,6 +72,127 @@ function safeMessage(value: string): string {
   return value
     .replace(/[A-Za-z0-9_-]{24,}/gu, '[redacted]')
     .slice(0, 400)
+}
+
+/**
+ * A single SSE line beyond this length is dropped instead of buffered.
+ *
+ * The `data:` payload sits on one line, so a runaway frame is a runaway line.
+ * The counter it would have carried is not worth unbounded memory.
+ */
+const SSE_LINE_LIMIT = 8 * 1024 * 1024
+
+/**
+ * One non-negative integer counter.
+ *
+ * Only a number or a decimal string counts: `Number(null)` and `Number('')` are
+ * both 0, which would record a reading the gateway never sent.
+ */
+function counter(value: unknown): number | undefined {
+  if (typeof value !== 'number' && typeof value !== 'string') return undefined
+  if (typeof value === 'string' && !/^\d+$/u.test(value.trim())) return undefined
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed) : undefined
+}
+
+/**
+ * The token counters one Responses event carries, when it carries any.
+ *
+ * Read by field name rather than by scraping the object text: the usage object
+ * nests `input_tokens_details` / `output_tokens_details` inside itself, so a
+ * regex that stops at the first `}` terminates early and never reaches
+ * `output_tokens` — which is exactly how this counter read zero for every call.
+ */
+function usageCounters(event: unknown): { input?: number, output?: number } | undefined {
+  if (typeof event !== 'object' || event === null || Array.isArray(event)) return undefined
+  const record = event as Record<string, unknown>
+  // `response.completed` nests the finished response; a bare `usage` at the top
+  // level is also read, because the exact envelope is the gateway's to change.
+  const nested = record.response
+  const owners = typeof nested === 'object' && nested !== null && !Array.isArray(nested)
+    ? [nested as Record<string, unknown>, record]
+    : [record]
+  for (const owner of owners) {
+    const usage = owner.usage
+    if (typeof usage !== 'object' || usage === null || Array.isArray(usage)) continue
+    const counters = usage as Record<string, unknown>
+    const input = counter(counters.input_tokens)
+    const output = counter(counters.output_tokens)
+    if (input === undefined && output === undefined) continue
+    return { ...input === undefined ? {} : { input }, ...output === undefined ? {} : { output } }
+  }
+  return undefined
+}
+
+/**
+ * Follow one Responses event stream and remember its token counters.
+ *
+ * The transport splits frames at arbitrary byte offsets, so frames are
+ * reassembled line by line and parsed as JSON rather than matched as text. The
+ * returned function reports what was seen; it is called once the stream ends.
+ */
+export function observeUsage(stream: Readable): () => { input?: number, output?: number } {
+  const usage: { input?: number, output?: number } = {}
+  // A chunk boundary can fall inside one UTF-8 sequence, and a response is
+  // full of them; decoding chunk by chunk would corrupt the JSON that carries
+  // the counters. The decoder holds the partial sequence until it completes.
+  const decoder = new StringDecoder('utf8')
+  /** Characters of the current, unterminated line. */
+  let line = ''
+  /** Set while discarding the remainder of an oversized line. */
+  let dropping = false
+  /** The `data:` fields of the frame being assembled. */
+  let data: string[] = []
+
+  const finishFrame = (): void => {
+    const payload = data.join('\n')
+    data = []
+    if (payload === '' || payload === '[DONE]') return
+    let event: unknown
+    try { event = JSON.parse(payload) } catch { return }
+    const found = usageCounters(event)
+    if (found === undefined) return
+    if (found.input !== undefined) usage.input = found.input
+    if (found.output !== undefined) usage.output = found.output
+  }
+
+  stream.on('data', (chunk: Buffer) => {
+    let text = decoder.write(chunk)
+    while (text !== '') {
+      const breakAt = text.indexOf('\n')
+      if (breakAt === -1) {
+        if (!dropping) {
+          line += text
+          // A frame that grew past the limit is unrecoverable; drop the line and
+          // whatever this (now truncated) frame had accumulated.
+          if (line.length > SSE_LINE_LIMIT) { dropping = true; line = ''; data = [] }
+        }
+        return
+      }
+      const piece = text.slice(0, breakAt)
+      text = text.slice(breakAt + 1)
+      if (dropping) { dropping = false; continue }
+      // SSE frames are separated by a blank line; a lone `\r` never terminates
+      // one here, so only the `\r` of a `\r\n` pair needs stripping.
+      const complete = `${line}${piece}`.replace(/\r$/u, '')
+      line = ''
+      if (complete === '') { finishFrame(); continue }
+      if (complete.startsWith('data:')) data.push(complete.slice(5).replace(/^ /u, ''))
+    }
+  })
+
+  // The spec lets a stream end without the final blank line; take that last
+  // frame rather than losing it. Registered first, so it settles before the
+  // caller's own 'end' handler reads the counters back.
+  stream.on('end', () => {
+    if (dropping) return
+    const tail = `${line}${decoder.end()}`.replace(/\r$/u, '')
+    line = ''
+    if (tail.startsWith('data:')) data.push(tail.slice(5).replace(/^ /u, ''))
+    if (data.length > 0) finishFrame()
+  })
+
+  return () => ({ ...usage })
 }
 
 export function createAstudioShim(options: AstudioShimOptions): AstudioShim {
@@ -143,27 +265,24 @@ export function createAstudioShim(options: AstudioShimOptions): AstudioShim {
         return
       }
       const stream = Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0])
-      let sawDone = false
-      /** The last `usage` object the gateway sent; `response.completed` carries one. */
-      const usage: { input?: number, output?: number } = {}
-      stream.on('data', (chunk: Buffer) => {
-        if (chunk.includes('response.completed')) sawDone = true
-        if (!chunk.includes('"usage"')) return
-        const match = /"usage"\s*:\s*\{([^}]*)\}/u.exec(chunk.toString('utf8'))
-        if (match === null) return
-        const value = match[1] ?? ''
-        const read = (name: string): number | undefined => {
-          const found = new RegExp(`"${name}"\\s*:\\s*(\\d+)`, 'u').exec(value)
-          return found?.[1] === undefined ? undefined : Number(found[1])
-        }
-        const input = read('input_tokens')
-        const output = read('output_tokens')
-        if (input !== undefined) usage.input = input
-        if (output !== undefined) usage.output = output
-      })
-      stream.on('end', () => { options.onUsage?.(usage) })
+      // Counted as the bytes pass through, reported once when the upstream is
+      // done — on a clean end or on a mid-flight failure, whichever comes first.
+      // A failure still spent tokens upstream, and the usage frame usually
+      // arrives before the break, so dropping it would undercount the day.
+      const reported = observeUsage(stream)
+      let settled = false
+      const settle = (): void => {
+        if (settled) return
+        settled = true
+        options.onUsage?.(reported())
+      }
+      // `end` and `error` are the two ways Readable.fromWeb finishes for every
+      // break that leaves a body to read at all — a cleaner failure (no headers)
+      // throws from fetch itself and never reaches here. Both report, once.
+      stream.on('end', settle)
       stream.on('error', (error: unknown) => {
         options.logger?.warn('dsh-connect-astudio: upstream stream failed mid-flight', error)
+        settle()
       })
       stream.pipe(res)
     } catch (error: unknown) {

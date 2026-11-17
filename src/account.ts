@@ -254,6 +254,14 @@ export function parseCatalog(payload: unknown): AstudioModel[] {
         .filter((level): level is string => level !== undefined)
       : []
     const modalities = Array.isArray(row.input_modalities) ? row.input_modalities.filter(m => typeof m === 'string') : []
+    // `input_modalities` is not the whole story: the catalog reports every row
+    // as `["text"]` even for models the gateway happily reads images with
+    // (verified against xdeepseek-flash-in, which described a test PNG
+    // correctly). `supports_image_detail_original` is the flag that is actually
+    // set per model, so either signal opens the capability — a model that
+    // genuinely cannot see images rejects the request with `invalid_prompt`
+    // rather than silently ignoring the attachment.
+    const images = modalities.includes('image') || row.supports_image_detail_original === true
     const defaultEffort = text(row.default_reasoning_level)
     models.push({
       id,
@@ -262,7 +270,7 @@ export function parseCatalog(payload: unknown): AstudioModel[] {
       ...positive(row.max_output_tokens) === undefined ? {} : { maxTokens: positive(row.max_output_tokens) as number },
       ...levels.length === 0 ? {} : { reasoningEfforts: levels },
       ...defaultEffort === undefined ? {} : { defaultReasoningEffort: defaultEffort },
-      ...modalities.includes('image') ? { supportsImages: true } : {},
+      ...images ? { supportsImages: true } : {},
     })
   }
   return models

@@ -123,7 +123,17 @@ export function apply(ctx: Context, config: ConfigShape = {}): void {
   let session: StoredAstudioSession | undefined
   let sessionLoaded = false
   let lastRefresh = 0
-  let reapply: ((refreshCatalog?: boolean) => Promise<void>) | undefined
+  let reapply: (() => Promise<void>) | undefined
+  /**
+   * Rebuild the provider's model snapshot.
+   *
+   * The adapter only exists once the shim is listening, but the model switch is
+   * reachable from the page from the first render, well before that. A switch
+   * landing in that window needs no replay: it filters the catalog, and the
+   * adapter built afterwards reads that catalog, so its first snapshot already
+   * reflects the change.
+   */
+  let invalidateAdapter: (() => void) | undefined
   let closed = false
 
   let pointsReading: AstudioWebPoints | undefined
@@ -307,8 +317,30 @@ export function apply(ctx: Context, config: ConfigShape = {}): void {
     daily: () => currentDaily(),
     usage: () => currentUsage(),
     reward: () => currentReward(),
-    blockedModels: () => [...disabledModels()],
+    // Read the catalog, not the config field: a switch updates the catalog
+    // as soon as the write lands, while the volatile config reference only
+    // catches up on the loader's next commit.
+    blockedModels: () => [...catalog.blockedIds()],
     models: () => catalog.publicModels(),
+    knownModel: id => catalog.entry(id) !== undefined,
+    // The switch writes the same volatile field the row page edits, so both
+    // surfaces read one list and a restart keeps the choice.
+    switchModel: async (id, disabled) => {
+      const next = new Set(catalog.blockedIds())
+      if (disabled) next.add(id)
+      else next.delete(id)
+      const ids = [...next]
+      const service = ctx.get('settings') as
+        | { update?: (ns: string, patch: Record<string, unknown>) => Promise<void> }
+        | undefined
+      if (service?.update === undefined) throw new Error('the settings service is unavailable')
+      // Persist first: a rejected write must leave the served list untouched, or
+      // the picker would lose a model the profile still says to show.
+      await service.update(settingsNs, { disabledModels: ids })
+      catalog.setBlocked(ids)
+      invalidateAdapter?.()
+      return ids
+    },
     refresh: async () => {
       const now = Date.now()
       if (now - lastRefresh < REFRESH_THROTTLE_MS) return
@@ -438,7 +470,7 @@ export function apply(ctx: Context, config: ConfigShape = {}): void {
     ((paths: readonly (readonly string[])[]) => {
       if (paths.length === 0) return
       catalog.setBlocked(disabledModels())
-      void reapply?.(false)
+      invalidateAdapter?.()
     }) as never,
   ))
 
@@ -461,6 +493,7 @@ export function apply(ctx: Context, config: ConfigShape = {}): void {
       attachments: () => ctx.get('attachments'),
       processPathFromHostPath: hostPath => ctx.get('fs')?.processPathFromHostPath(hostPath),
     })
+    invalidateAdapter = () => { astudio.invalidate() }
     const releaseAdapter = ctx.llm.registerAdapter([ASTUDIO_PROVIDER], astudio.adapter)
     const releaseDirectory = ctx.llm.registerConfigurableProviders([{
       provider: ASTUDIO_PROVIDER,
@@ -471,11 +504,8 @@ export function apply(ctx: Context, config: ConfigShape = {}): void {
     }])
     ctx.effect(() => () => { releaseAdapter(); releaseDirectory() })
 
-    reapply = async (refreshCatalog = true) => {
+    reapply = async () => {
       if (closed) return
-      // A disabled-model edit only changes what the provider exposes, so the
-      // adapter is refreshed without paying for an upstream catalog call.
-      if (!refreshCatalog) { astudio.invalidate(); return }
       try {
         const stored = await currentSession()
         if (stored === undefined) {
@@ -509,7 +539,7 @@ export function apply(ctx: Context, config: ConfigShape = {}): void {
 }
 
 export { createAstudioAdapter, ASTUDIO_PROVIDER, type AstudioAdapter } from './adapter.ts'
-export { createAstudioShim, type AstudioShim, type AstudioShimOptions } from './shim.ts'
+export { createAstudioShim, observeUsage, type AstudioShim, type AstudioShimOptions } from './shim.ts'
 export { AstudioCatalog } from './catalog.ts'
 export type { AstudioModel } from './account.ts'
 export {
@@ -541,6 +571,7 @@ export {
   ASTUDIO_QR_POLL_PATH,
   ASTUDIO_QR_START_PATH,
   ASTUDIO_STATUS_PATH,
+  ASTUDIO_SWITCH_PATH,
   type AstudioQrPoll,
   type AstudioQrStart,
   type AstudioWebModel,
@@ -548,7 +579,7 @@ export {
   type AstudioWebStatus,
 } from './status-paths.ts'
 export { astudioLoginHandlers, registerAstudioLoginRoutes, type AstudioLoginRouteOptions } from './login-route.ts'
-export { astudioStatusHandler, astudioWebStatus, registerAstudioStatusRoute, type AstudioStatusRouteOptions } from './web-status.ts'
+export { astudioStatusHandler, astudioSwitchHandler, astudioWebStatus, registerAstudioStatusRoute, type AstudioStatusRouteOptions } from './web-status.ts'
 export { ASTUDIO_ENTRY_ID, ASTUDIO_PACKAGE } from './entry-id.ts'
 
 

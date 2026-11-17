@@ -13,7 +13,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { loopbackHost, loopbackOrigin } from './loopback.ts'
 import type { StoredAstudioSession } from './session.ts'
-import { ASTUDIO_STATUS_PATH } from './status-paths.ts'
+import { ASTUDIO_STATUS_PATH, ASTUDIO_SWITCH_PATH } from './status-paths.ts'
 import type { AstudioWebModel, AstudioWebPoints, AstudioWebStatus } from './status-paths.ts'
 
 export { ASTUDIO_STATUS_PATH } from './status-paths.ts'
@@ -31,6 +31,15 @@ export interface AstudioStatusRouteOptions {
   models?: () => AstudioWebModel[]
   /** Ids the user switched off. */
   blockedModels?: () => readonly string[]
+  /**
+   * Turn one model on or off and answer the resulting disabled list.
+   *
+   * The bundle page has no settings form of its own in DSH 0.2.x, so the switch
+   * lives behind this route instead; omitting it hides the switches.
+   */
+  switchModel?: (id: string, disabled: boolean) => Promise<readonly string[]>
+  /** Every model id the account lists, for validating a switch request. */
+  knownModel?: (id: string) => boolean
   /** Re-pull the catalog and drop the memoized points reading. */
   refresh?: () => Promise<void>
   /** The account's daily-login reward, when its plan has one. */
@@ -136,6 +145,83 @@ export function registerAstudioStatusRoute(ctx: Context, deps: AstudioStatusRout
     })
     return () => { dispose() }
   }, 'dsh-connect-astudio: Web status route')
+  ctx.effect(() => {
+    const dispose = ctx.webServer.register({
+      kind: 'exact',
+      path: ASTUDIO_SWITCH_PATH,
+      handler: astudioSwitchHandler(deps),
+    })
+    return () => { dispose() }
+  }, 'dsh-connect-astudio: Model switch route')
+}
+
+/** Cap the switch body: `{ id, disabled }` is under a hundred bytes. */
+const SWITCH_BODY_LIMIT = 4096
+
+async function readSwitchBody(req: IncomingMessage): Promise<Record<string, unknown> | undefined> {
+  const chunks: Buffer[] = []
+  let length = 0
+  for await (const chunk of req) {
+    const buffer = Buffer.from(chunk)
+    length += buffer.length
+    if (length > SWITCH_BODY_LIMIT) return undefined
+    chunks.push(buffer)
+  }
+  try {
+    const value: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? value as Record<string, unknown>
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The model switch's request handler.
+ *
+ * A switch is a settings write, not an upstream call: it only changes which
+ * rows the provider exposes, so it costs no points and needs no session refresh.
+ */
+export function astudioSwitchHandler(
+  deps: AstudioStatusRouteOptions,
+): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+  return async (req, res) => {
+    if (req.method !== 'POST') {
+      json(res, 405, { ok: false, error: 'method not allowed' })
+      return
+    }
+    if (!loopbackRequest(req)) {
+      json(res, 403, { ok: false, error: 'request-not-trusted' })
+      return
+    }
+    if (deps.switchModel === undefined) {
+      json(res, 501, { ok: false, error: 'switching is unavailable in this composition' })
+      return
+    }
+    const body = await readSwitchBody(req)
+    if (body === undefined) {
+      json(res, 400, { ok: false, error: 'invalid body' })
+      return
+    }
+    const id = typeof body.id === 'string' ? body.id.trim() : ''
+    if (id === '') {
+      json(res, 400, { ok: false, error: 'id required' })
+      return
+    }
+    // Only a model the account actually lists may be switched: storing an
+    // unknown id would keep hiding nothing forever and never self-correct.
+    if (deps.knownModel !== undefined && !deps.knownModel(id)) {
+      json(res, 404, { ok: false, error: `unknown model: ${id}` })
+      return
+    }
+    try {
+      const blocked = await deps.switchModel(id, body.disabled === true)
+      json(res, 200, { ok: true, blocked: [...blocked] })
+    } catch (error: unknown) {
+      json(res, 500, { ok: false, error: safeMessage(error) })
+    }
+  }
 }
 
 

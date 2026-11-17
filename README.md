@@ -38,10 +38,10 @@ dsh plugin --profile <你的 profile> add "C:\Users\22390\Desktop\dsh-plugins\ds
 | 模型列表 | 官方目录 `/api/v1/model-manager/models`（带 `clientType`/`studioVersion` 头才回完整 10 个） |
 | 流式对话 / 工具调用 | 已用真实账号验证：SSE 标准事件流 + `function_call` |
 | 两份积分（通用 / 星火） | 已实现，`points/balance` |
-| 模型隐藏开关 | 行配置页：勾选/取消，写回 `disabledModels`，立即生效 |
+| 模型隐藏开关 | 插件页模型表最后一列直接勾选；也可在行配置页操作。写回 `disabledModels`，立即生效 |
 | 输入框积分徽标 | 选中 AStudio 模型时出现，点开才请求积分；含今日 token 用量与调用次数 |
 | 每日积分领取 | **自动**：启动后 15 秒一次，之后每天北京时间 0 点自动领；也可手动点按钮。当天领过按钮即变灰不可点 |
-| 图片输入 | 已接通但几乎无用：目录里只有 GLM-5.3-Flash 真能读图（实测认出颜色），Kimi-K2.8 声明支持但不出正文，其余模型 `input_modalities` 只有 `text`，传图会 400 或答非所问 |
+| 图片输入 | 已开放。目录里 `input_modalities` 一律只有 `text`，但模型行带 `supports_image_detail_original: true`，网关实测能读图（`xdeepseek-flash-in` 对 64×64 纯红 PNG 答 "Red"），插件按该字段开放 |
 | 上下文窗口 | 取目录里的真实值（1M / 262K / 256K），不再兜底 |
 
 ## 计费：为什么不扣积分
@@ -72,7 +72,7 @@ dsh plugin --profile <你的 profile> add "C:\Users\22390\Desktop\dsh-plugins\ds
 - **会话来自网页身份**：上游若对网页会话加签名或设备指纹，扫码登录会失效；已保存的会话仍可用到过期。
 - **手机号验证码登录不能自动化**：`send-verify-code` 要求 Geetest 三参数，服务端真校验（乱填返回 `code: 20009 geetest verify failed`）。`validate` 的密钥只在服务端，插件无法代算，因此这条路径只能粘贴 Cookie。
 - **模型可用性取决于账号**：目录列出 10 个，实际能不能调由账号决定；被拒时网关回 404 `model_not_found` 或 403，插件原样报出。
-- **Kimi-K2.8 不可用**：能调通、有 usage，但只输出 reasoning，`output_text` 恒为空（各种 effort / max_output_tokens 都试过）。建议在行配置页关掉。
+- **Kimi-K2.8 不可用**：能调通、有 usage，但只输出 reasoning，`output_text` 恒为空（各种 effort / max_output_tokens 都试过）。建议在插件页模型表里直接取消勾选。
 - 只验证过 Windows；`ASTUDIO_STATE_DIR` 可改会话文件目录。
 
 ## 会话文件

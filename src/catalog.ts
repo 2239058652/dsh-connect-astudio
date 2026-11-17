@@ -73,6 +73,7 @@ export class AstudioCatalog {
       id: model.id,
       name: model.name,
       ...model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow },
+      ...model.reasoningEfforts === undefined ? {} : { reasoningEfforts: [...model.reasoningEfforts] },
       ...model.supportsImages === true ? { image: true } : {},
     }))
   }

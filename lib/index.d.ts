@@ -1,6 +1,7 @@
 import Schema from "@deepseek-ai/schemastery";
 import { PiAiAdapter } from "@deepseek-ai/dsh-llm-pi-ai";
 import { IncomingMessage, ServerResponse } from "node:http";
+import { Readable } from "node:stream";
 import { Context } from "@deepseek-ai/cordis";
 import { AttachmentStore } from "@deepseek-ai/dsh-attachment";
 
@@ -80,6 +81,8 @@ declare const ASTUDIO_QR_POLL_PATH = "/plugins/dsh-connect-astudio/qr/poll";
 declare const ASTUDIO_PASTE_PATH = "/plugins/dsh-connect-astudio/session/paste";
 /** Drop the stored session. */
 declare const ASTUDIO_LOGOUT_PATH = "/plugins/dsh-connect-astudio/logout";
+/** Show or hide one model in DSH's picker, from the card's own table. */
+declare const ASTUDIO_SWITCH_PATH = "/plugins/dsh-connect-astudio/models/switch";
 /** Collect today's daily-login points. */
 declare const ASTUDIO_CLAIM_PATH = "/plugins/dsh-connect-astudio/claim";
 /** The account's two disconnected point pools, as AStudio's own UI splits them. */
@@ -101,6 +104,8 @@ interface AstudioWebModel {
   name: string;
   /** Context window in tokens, when the catalog states one. */
   contextWindow?: number;
+  /** Reasoning efforts the model accepts, in catalog order. */
+  reasoningEfforts?: readonly string[];
   /** True when the model accepts images. */
   image?: boolean;
   /** True when the user switched this model off; the provider never serves it. */
@@ -307,6 +312,17 @@ interface AstudioShimOptions {
     output?: number;
   }) => void;
 }
+/**
+ * Follow one Responses event stream and remember its token counters.
+ *
+ * The transport splits frames at arbitrary byte offsets, so frames are
+ * reassembled line by line and parsed as JSON rather than matched as text. The
+ * returned function reports what was seen; it is called once the stream ends.
+ */
+declare function observeUsage(stream: Readable): () => {
+  input?: number;
+  output?: number;
+};
 declare function createAstudioShim(options: AstudioShimOptions): AstudioShim;
 //#endregion
 //#region src/adapter.d.ts
@@ -378,6 +394,15 @@ interface AstudioStatusRouteOptions {
   models?: () => AstudioWebModel[];
   /** Ids the user switched off. */
   blockedModels?: () => readonly string[];
+  /**
+   * Turn one model on or off and answer the resulting disabled list.
+   *
+   * The bundle page has no settings form of its own in DSH 0.2.x, so the switch
+   * lives behind this route instead; omitting it hides the switches.
+   */
+  switchModel?: (id: string, disabled: boolean) => Promise<readonly string[]>;
+  /** Every model id the account lists, for validating a switch request. */
+  knownModel?: (id: string) => boolean;
   /** Re-pull the catalog and drop the memoized points reading. */
   refresh?: () => Promise<void>;
   /** The account's daily-login reward, when its plan has one. */
@@ -404,6 +429,13 @@ declare function astudioWebStatus(deps: AstudioStatusRouteOptions, force?: boole
 declare function astudioStatusHandler(deps: AstudioStatusRouteOptions): (req: IncomingMessage, res: ServerResponse) => Promise<void>;
 /** Mount the GET status route on an optional webServer context. */
 declare function registerAstudioStatusRoute(ctx: Context, deps: AstudioStatusRouteOptions): void;
+/**
+ * The model switch's request handler.
+ *
+ * A switch is a settings write, not an upstream call: it only changes which
+ * rows the provider exposes, so it costs no points and needs no session refresh.
+ */
+declare function astudioSwitchHandler(deps: AstudioStatusRouteOptions): (req: IncomingMessage, res: ServerResponse) => Promise<void>;
 //#endregion
 //#region src/index.d.ts
 declare const name = "llm-astudio";
@@ -427,4 +459,4 @@ interface ConfigShape {
 }
 declare function apply(ctx: Context, config?: ConfigShape): void;
 //#endregion
-export { ASTUDIO_ACCOUNT_BASE, ASTUDIO_BACKEND_ORIGIN, ASTUDIO_CATALOG_URL, ASTUDIO_CLAIM_PATH, ASTUDIO_ENTRY_ID, ASTUDIO_GATEWAY_URL, ASTUDIO_LOGOUT_PATH, ASTUDIO_PACKAGE, ASTUDIO_PASTE_PATH, ASTUDIO_PROVIDER, ASTUDIO_QR_POLL_PATH, ASTUDIO_QR_START_PATH, ASTUDIO_SSO_BASE, ASTUDIO_STATE_DIR_ENV, ASTUDIO_STATUS_PATH, type AstudioAdapter, AstudioCatalog, type AstudioLoginRouteOptions, type AstudioModel, type AstudioPastedSession, type AstudioQrPoll, type AstudioQrStart, AstudioSessionRejected, type AstudioShim, type AstudioShimOptions, type AstudioStatusRouteOptions, type AstudioWebModel, type AstudioWebPoints, type AstudioWebStatus, Config, ConfigShape, type StoredAstudioSession, apply, astudioLoginHandlers, astudioSessionPath, astudioStatusHandler, astudioWebStatus, createAstudioAdapter, createAstudioShim, fetchModelBearerToken, inject, jwtExpiresAt, loopbackHost, loopbackOrigin, name, parseCatalog, parsePastedSession, readAstudioSession, registerAstudioLoginRoutes, registerAstudioStatusRoute, sessionFromPasted, writeAstudioSession };
+export { ASTUDIO_ACCOUNT_BASE, ASTUDIO_BACKEND_ORIGIN, ASTUDIO_CATALOG_URL, ASTUDIO_CLAIM_PATH, ASTUDIO_ENTRY_ID, ASTUDIO_GATEWAY_URL, ASTUDIO_LOGOUT_PATH, ASTUDIO_PACKAGE, ASTUDIO_PASTE_PATH, ASTUDIO_PROVIDER, ASTUDIO_QR_POLL_PATH, ASTUDIO_QR_START_PATH, ASTUDIO_SSO_BASE, ASTUDIO_STATE_DIR_ENV, ASTUDIO_STATUS_PATH, ASTUDIO_SWITCH_PATH, type AstudioAdapter, AstudioCatalog, type AstudioLoginRouteOptions, type AstudioModel, type AstudioPastedSession, type AstudioQrPoll, type AstudioQrStart, AstudioSessionRejected, type AstudioShim, type AstudioShimOptions, type AstudioStatusRouteOptions, type AstudioWebModel, type AstudioWebPoints, type AstudioWebStatus, Config, ConfigShape, type StoredAstudioSession, apply, astudioLoginHandlers, astudioSessionPath, astudioStatusHandler, astudioSwitchHandler, astudioWebStatus, createAstudioAdapter, createAstudioShim, fetchModelBearerToken, inject, jwtExpiresAt, loopbackHost, loopbackOrigin, name, observeUsage, parseCatalog, parsePastedSession, readAstudioSession, registerAstudioLoginRoutes, registerAstudioStatusRoute, sessionFromPasted, writeAstudioSession };

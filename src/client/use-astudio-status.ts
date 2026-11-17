@@ -14,6 +14,8 @@ export interface AstudioStatusController {
   busy: boolean
   /** `true` asks the host to re-pull the catalog and the points reading. */
   refresh: (force?: boolean) => Promise<void>
+  /** Re-read the status document only; no upstream call, no busy animation. */
+  reload: () => Promise<void>
 }
 
 /** Shortest time the refresh control stays visibly busy. */
@@ -86,5 +88,5 @@ export function useAstudioStatus(
     }
   }, [load, pollMs, status.status])
 
-  return { status, busy, refresh }
+  return { status, busy, refresh, reload: load }
 }

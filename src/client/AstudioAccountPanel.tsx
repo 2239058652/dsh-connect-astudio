@@ -6,7 +6,7 @@
  */
 
 import { useState } from 'react'
-import type { ReactElement } from 'react'
+import type { CSSProperties, ReactElement } from 'react'
 import {
   Button,
   IconRefreshOutlineMedium,
@@ -15,10 +15,23 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { AstudioWebModel, AstudioWebStatus } from '../status-paths.ts'
-import { ASTUDIO_CLAIM_PATH, ASTUDIO_LOGOUT_PATH } from '../status-paths.ts'
+import { ASTUDIO_CLAIM_PATH, ASTUDIO_LOGOUT_PATH, ASTUDIO_SWITCH_PATH } from '../status-paths.ts'
 import type { Translate } from './use-astudio-status.ts'
 import { AstudioSignInPanel } from './AstudioSignInPanel.tsx'
 import { CSS } from './card-css.ts'
+
+/**
+ * The model table's column track, inline rather than in the stylesheet.
+ *
+ * A client-module reload can leave a previous build's stylesheet in the
+ * document, and a stale column track there silently reflows six cells into
+ * three — headers land mid-row and checkboxes drop to a second line. An inline
+ * value is emitted by the same bundle that renders the cells, so markup and
+ * geometry can never disagree.
+ */
+const GRID: CSSProperties = {
+  gridTemplateColumns: 'minmax(150px, 1.6fr) minmax(130px, 1.4fr) 76px 92px 56px 56px',
+}
 
 function dotState(status: AstudioWebStatus['status']): StateDotState {
   switch (status) {
@@ -46,23 +59,50 @@ function formatContext(value: number): string {
   return String(value)
 }
 
-function renderModelRow(model: AstudioWebModel, t: Translate): ReactElement {
+function renderModelRow(
+  model: AstudioWebModel,
+  t: Translate,
+  options: { busy: boolean, onToggle: (id: string, disabled: boolean) => void },
+): ReactElement {
   const off = model.disabled === true
   return (
-    <div key={model.id} className={CSS.tableRow} role="row">
+    <div
+      key={model.id}
+      className={off ? `${CSS.tableRow} ${CSS.tableRowOff}` : CSS.tableRow}
+      style={GRID}
+      role="row"
+    >
       <span className={CSS.tableCell} role="gridcell">
-        <span className={off ? `${CSS.listName} ${CSS.listNameOff}` : CSS.listName}>{model.name}</span>
-        {off ? <span className={CSS.pillOff}>{t('badgeDisabled')}</span> : null}
+        <code className={CSS.tableId} title={model.id}>{model.id}</code>
+      </span>
+      <span className={CSS.tableCell} role="gridcell">
+        <span className={CSS.listName} title={model.name}>{model.name}</span>
       </span>
       <span className={CSS.tableCell} role="gridcell">
         {model.contextWindow === undefined
-          ? <span className={CSS.ctx}>{t('modelsContextNone')}</span>
+          ? <span className={CSS.dash}>—</span>
           : <span className={CSS.ctx}>{formatContext(model.contextWindow)}</span>}
       </span>
       <span className={CSS.tableCell} role="gridcell">
+        {model.reasoningEfforts === undefined || model.reasoningEfforts.length === 0
+          ? <span className={CSS.dash}>—</span>
+          : <span className={CSS.ctx}>{model.reasoningEfforts.join('/')}</span>}
+      </span>
+      <span className={CSS.tableCell} role="gridcell">
         {model.image === true
-          ? <span className={CSS.pill}>{t('modelsColImage')}</span>
+          ? <span className={CSS.tableYes}>✓</span>
           : <span className={CSS.dash}>—</span>}
+      </span>
+      <span className={CSS.tableCell} role="gridcell">
+        <input
+          type="checkbox"
+          className={CSS.tableSwitch}
+          checked={!off}
+          disabled={options.busy}
+          aria-label={model.name}
+          title={off ? t('switchHidden') : t('switchShown')}
+          onChange={event => options.onToggle(model.id, !event.target.checked)}
+        />
       </span>
     </div>
   )
@@ -85,15 +125,20 @@ export interface AstudioAccountPanelProps {
   status: AstudioWebStatus
   busy: boolean
   onRefresh: () => void
+  /** Re-read the status without going upstream; a model switch only needs this. */
+  onReload: () => Promise<void>
   /** Re-read the status after a sign-in or sign-out changed the credential. */
   onCredentialChanged: (account?: string) => void
 }
 
-export function AstudioAccountPanel({ t, status, busy, onRefresh, onCredentialChanged }: AstudioAccountPanelProps): ReactElement {
+export function AstudioAccountPanel({ t, status, busy, onRefresh, onReload, onCredentialChanged }: AstudioAccountPanelProps): ReactElement {
   const [tab, setTab] = useState<'account' | 'models'>('account')
   const [signingOut, setSigningOut] = useState(false)
   const [claiming, setClaiming] = useState(false)
   const [claimMessage, setClaimMessage] = useState<string | undefined>(undefined)
+  /** The model whose switch is mid-write; every switch is dead while it runs. */
+  const [switching, setSwitching] = useState<string | undefined>(undefined)
+  const [switchMessage, setSwitchMessage] = useState<string | undefined>(undefined)
   const label =
     status.status === 'signed-in'
       ? status.nickname === undefined
@@ -160,6 +205,33 @@ export function AstudioAccountPanel({ t, status, busy, onRefresh, onCredentialCh
       setClaimMessage(t('claimFailed', { message: failure instanceof Error ? failure.message : String(failure) }))
     } finally {
       setClaiming(false)
+    }
+  }
+
+  /**
+   * Hide or show one model, then re-read the status.
+   *
+   * No optimistic update: the checkbox reflects what the host actually stored,
+   * so a rejected settings write leaves the table telling the truth instead of
+   * showing a switch that silently reverts on the next poll.
+   */
+  const toggleModel = async (id: string, disabled: boolean): Promise<void> => {
+    setSwitching(id)
+    setSwitchMessage(undefined)
+    try {
+      const response = await fetch(ASTUDIO_SWITCH_PATH, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ id, disabled }),
+      })
+      const value = await response.json().catch(() => undefined) as { ok?: boolean, error?: string } | undefined
+      if (!response.ok || value?.ok !== true) throw new Error(value?.error ?? `HTTP ${response.status}`)
+      await onReload()
+    } catch (failure: unknown) {
+      setSwitchMessage(t('switchFailed', { message: failure instanceof Error ? failure.message : String(failure) }))
+    } finally {
+      setSwitching(undefined)
     }
   }
 
@@ -276,15 +348,22 @@ export function AstudioAccountPanel({ t, status, busy, onRefresh, onCredentialCh
                     ? null
                     : (
                       <div className={CSS.table} role="grid">
-                        <div className={CSS.tableHeader} role="row">
-                          <span role="columnheader">{t('modelsColModel')}</span>
+                        <div className={CSS.tableHeader} style={GRID} role="row">
+                          <span role="columnheader">{t('modelsColId')}</span>
+                          <span role="columnheader">{t('modelsColName')}</span>
                           <span role="columnheader">{t('modelsColContext')}</span>
+                          <span role="columnheader">{t('modelsColReasoning')}</span>
                           <span role="columnheader">{t('modelsColImage')}</span>
+                          <span role="columnheader">{t('modelsColSwitch')}</span>
                         </div>
-                        {models.map(model => renderModelRow(model, t))}
+                        {models.map(model => renderModelRow(model, t, {
+                          busy: switching !== undefined,
+                          onToggle: (id, disabled) => void toggleModel(id, disabled),
+                        }))}
                       </div>
                     )}
-                  {models === undefined ? null : <p className={CSS.hint}>{t('modelsSwitchWhere')}</p>}
+                  {models === undefined ? null : <p className={CSS.hint}>{t('modelsSwitchHint')}</p>}
+                  {switchMessage === undefined ? null : <p className={CSS.error}>{switchMessage}</p>}
                 </div>
               )}
           </>

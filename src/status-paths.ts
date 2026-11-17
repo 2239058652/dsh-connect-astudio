@@ -15,6 +15,9 @@ export const ASTUDIO_PASTE_PATH = '/plugins/dsh-connect-astudio/session/paste'
 /** Drop the stored session. */
 export const ASTUDIO_LOGOUT_PATH = '/plugins/dsh-connect-astudio/logout'
 
+/** Show or hide one model in DSH's picker, from the card's own table. */
+export const ASTUDIO_SWITCH_PATH = '/plugins/dsh-connect-astudio/models/switch'
+
 /** Collect today's daily-login points. */
 export const ASTUDIO_CLAIM_PATH = '/plugins/dsh-connect-astudio/claim'
 
@@ -38,6 +41,8 @@ export interface AstudioWebModel {
   name: string
   /** Context window in tokens, when the catalog states one. */
   contextWindow?: number
+  /** Reasoning efforts the model accepts, in catalog order. */
+  reasoningEfforts?: readonly string[]
   /** True when the model accepts images. */
   image?: boolean
   /** True when the user switched this model off; the provider never serves it. */
