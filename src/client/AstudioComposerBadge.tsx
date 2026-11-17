@@ -17,6 +17,7 @@ import { ASTUDIO_STATUS_PATH } from '../status-paths.ts'
 import type { AstudioWebStatus } from '../status-paths.ts'
 import type { Translate } from './use-astudio-status.ts'
 import { CSS } from './card-css.ts'
+import { ASTUDIO_ICON_DATA_URI } from './astudio-icon.ts'
 
 /**
  * The slice of the model directory store this badge reads.
@@ -169,11 +170,13 @@ export function AstudioComposerBadge({ t, locked, directoryFor, sessionId }: Ast
         disabled={locked}
         onClick={() => setOpen(value => !value)}
       >
-        {/* A coin glyph drawn inline: the primitives package ships no points icon. */}
-        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-          <circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" strokeWidth="1.25" />
-          <path d="M8 4.75v6.5M10.1 6.4H6.9a1.1 1.1 0 0 0 0 2.2h2.2a1.1 1.1 0 0 1 0 2.2H5.9" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
-        </svg>
+        {/* 讯飞星辰官方 logo；内联 data URI，跨域拉 agent.xfyun.cn 会被浏览器拦。 */}
+        <img
+          src={ASTUDIO_ICON_DATA_URI}
+          alt=""
+          aria-hidden="true"
+          style={{ width: 16, height: 16, display: 'block', flex: 'none' }}
+        />
       </button>
       {open
         ? (
