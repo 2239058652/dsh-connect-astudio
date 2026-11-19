@@ -443,11 +443,15 @@ declare const inject: string[];
 /**
  * Runtime config schema. cordis resolves a loader entry's config through this
  * schema before calling `apply`.
+ *
+ * `disabledModels` is deprecated: the list lives in `.astudio-models.json` (see
+ * `AstudioModelStore`) so a profile rewrite cannot silently drop it. The field
+ * stays only as the once-only migration source.
  */
 declare const Config: Schema<Schemastery.ObjectS<NoInfer<{
-  disabledModels: Schema<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
+  disabledModels: Schema<NoInfer<string[]>, NoInfer<string[]>, "volatile">;
 }>>, Schemastery.ObjectT<NoInfer<{
-  disabledModels: Schema<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
+  disabledModels: Schema<NoInfer<string[]>, NoInfer<string[]>, "volatile">;
 }>>, "plain">;
 /** One config field: a plain value, or a reference the loader commits into. */
 type Field<T> = T | {

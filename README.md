@@ -38,7 +38,7 @@ dsh plugin --profile <你的 profile> add "C:\Users\22390\Desktop\dsh-plugins\ds
 | 模型列表 | 官方目录 `/api/v1/model-manager/models`（带 `clientType`/`studioVersion` 头才回完整 10 个） |
 | 流式对话 / 工具调用 | 已用真实账号验证：SSE 标准事件流 + `function_call` |
 | 两份积分（通用 / 星火） | 已实现，`points/balance` |
-| 模型隐藏开关 | 插件页模型表最后一列直接勾选；也可在行配置页操作。写回 `disabledModels`，立即生效 |
+| 模型隐藏开关 | 插件页模型表最后一列直接勾选；也可在行配置页操作。落在插件自己的 `~/.dsh/.astudio-models.json`（不写 `cordis.patch.yml`），保存后广播 `llm/models-updated`，选择器立即刷新 |
 | 输入框积分徽标 | 选中 AStudio 模型时出现，点开才请求积分；含今日 token 用量与调用次数 |
 | 每日积分领取 | **自动**：启动后 15 秒一次，之后每天北京时间 0 点自动领；也可手动点按钮。当天领过按钮即变灰不可点 |
 | 图片输入 | 已开放。目录里 `input_modalities` 一律只有 `text`，但模型行带 `supports_image_detail_original: true`，网关实测能读图（`xdeepseek-flash-in` 对 64×64 纯红 PNG 答 "Red"），插件按该字段开放 |

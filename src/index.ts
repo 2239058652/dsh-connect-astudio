@@ -4,6 +4,7 @@ import Schema from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-settings'
 import { AstudioCatalog } from './catalog.ts'
+import { AstudioModelStore, astudioModelsPath } from './model-store.ts'
 import { createAstudioAdapter, ASTUDIO_PROVIDER } from './adapter.ts'
 import { ASTUDIO_ENTRY_ID } from './entry-id.ts'
 import { createAstudioShim } from './shim.ts'
@@ -39,11 +40,14 @@ export const inject = ['llm']
 /**
  * Runtime config schema. cordis resolves a loader entry's config through this
  * schema before calling `apply`.
+ *
+ * `disabledModels` is deprecated: the list lives in `.astudio-models.json` (see
+ * `AstudioModelStore`) so a profile rewrite cannot silently drop it. The field
+ * stays only as the once-only migration source.
  */
 export const Config = Schema.object({
   disabledModels: Schema.array(Schema.string())
-    .description('Model ids to hide from DSH')
-    .default([])
+    .description('Deprecated: moved to .astudio-models.json (read once for migration)')
     .volatile(),
 })
 
@@ -110,11 +114,17 @@ function msUntilNextLedgerDay(now = Date.now()): number {
 }
 
 export function apply(ctx: Context, config: ConfigShape = {}): void {
-  const disabledModels = (): readonly string[] => {
-    const value = readField(config.disabledModels)
-    if (!Array.isArray(value)) return []
-    return value.filter((id): id is string => typeof id === 'string' && id !== '')
-  }
+  /**
+   * 模型禁用清单。
+   *
+   * 读**插件自己的文件**（内存副本），不再读 settings —— settings 文档被重置时
+   * 整条 entry 会消失，schema 默认值（空数组 = 全部启用）会把用户的禁用静默抹掉。
+   */
+  const modelStore = new AstudioModelStore(astudioModelsPath())
+  // 同步读盘必须在 apply() 里完成：卡片路由已经注册、但 shim 可能还没 ready，
+  // 这中间点一下开关会用空清单覆盖掉磁盘上已有的禁用清单（实测丢过）。
+  modelStore.loadSync()
+  const disabledModels = (): readonly string[] => modelStore.blocked()
 
   const catalog = new AstudioCatalog()
   catalog.setBlocked(disabledModels())
@@ -135,6 +145,18 @@ export function apply(ctx: Context, config: ConfigShape = {}): void {
    */
   let invalidateAdapter: (() => void) | undefined
   let closed = false
+
+  /**
+   * 目录变了之后必须做的一件事。
+   *
+   * `invalidateAdapter()` 只重建 adapter 内部的 profiles，**不会**通知前端；
+   * 前端模型选择器监听 `llm/models-updated(provider)`，收到才重新拉
+   * `listModels()`。漏掉广播的表现是「界面不更新，得手动刷新页面」。
+   */
+  const announceModels = (): void => {
+    invalidateAdapter?.()
+    ctx.events.emit('llm/models-updated', ASTUDIO_PROVIDER)
+  }
 
   let pointsReading: AstudioWebPoints | undefined
   let pointsAt = 0
@@ -323,23 +345,18 @@ export function apply(ctx: Context, config: ConfigShape = {}): void {
     blockedModels: () => [...catalog.blockedIds()],
     models: () => catalog.publicModels(),
     knownModel: id => catalog.entry(id) !== undefined,
-    // The switch writes the same volatile field the row page edits, so both
-    // surfaces read one list and a restart keeps the choice.
+    // The switch and the row page read one list, and it lives in the plugin's
+    // own file, so a restart keeps the choice.
     switchModel: async (id, disabled) => {
       const next = new Set(catalog.blockedIds())
       if (disabled) next.add(id)
       else next.delete(id)
-      const ids = [...next]
-      const service = ctx.get('settings') as
-        | { update?: (ns: string, patch: Record<string, unknown>) => Promise<void> }
-        | undefined
-      if (service?.update === undefined) throw new Error('the settings service is unavailable')
       // Persist first: a rejected write must leave the served list untouched, or
       // the picker would lose a model the profile still says to show.
-      await service.update(settingsNs, { disabledModels: ids })
-      catalog.setBlocked(ids)
-      invalidateAdapter?.()
-      return ids
+      await modelStore.save([...next])
+      catalog.setBlocked(modelStore.blocked())
+      announceModels()
+      return [...catalog.blockedIds()]
     },
     refresh: async () => {
       const now = Date.now()
@@ -469,8 +486,10 @@ export function apply(ctx: Context, config: ConfigShape = {}): void {
     'loader/volatile-update' as never,
     ((paths: readonly (readonly string[])[]) => {
       if (paths.length === 0) return
+      // 禁用清单早已搬到插件自己的文件，这里的 volatile 字段只剩一次性迁移
+      // 的来源；用户在插件页切换走的是 switchModel，不用等这次提交。
       catalog.setBlocked(disabledModels())
-      invalidateAdapter?.()
+      announceModels()
     }) as never,
   ))
 
@@ -487,6 +506,28 @@ export function apply(ctx: Context, config: ConfigShape = {}): void {
 
   void shim.ready.then(async () => {
     if (closed) return
+    // The store was already read synchronously in apply(), before any card route
+    // could write. Nothing to re-read here; this block only covers the one-time
+    // migration off the old profile field.
+    //
+    // Only when the file is still absent: an existing file with an empty list
+    // means the user re-enabled everything, and replaying the stale value would
+    // undo that.
+    if (!modelStore.hasFile()) {
+      const legacy = readField(config.disabledModels)
+      if (Array.isArray(legacy) && legacy.length > 0) {
+        try {
+          await modelStore.save(legacy)
+          ctx.logger.info(
+            `dsh-connect-astudio: migrated ${legacy.length} disabled model(s) from settings to ${astudioModelsPath()}`,
+          )
+        } catch (error) {
+          ctx.logger.warn('dsh-connect-astudio: migrating the model blocklist failed', error)
+        }
+      }
+    }
+    catalog.setBlocked(disabledModels())
+
     const astudio = createAstudioAdapter(catalog, shim, {
       // Resolved per request: a headless profile mounts neither service, and
       // even a browser profile may load them after this plugin starts.

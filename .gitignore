@@ -2,6 +2,11 @@ node_modules/
 .pnpm-store/
 *.log
 
+# Plugin-owned blocklist, kept outside the DSH settings document so a profile
+# reset cannot silently re-enable every model.
+.astudio-models.json
+.astudio-models.json.*
+
 # lib/ is tracked on purpose: DSH loads the plugin straight from this directory,
 # so committing it lets `dsh plugin add <git-url>` work with no build step.
 # There is deliberately no `prepare` script, so a Git install downloads the
