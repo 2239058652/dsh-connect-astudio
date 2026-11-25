@@ -14,6 +14,9 @@ import { AstudioRowConfig } from './AstudioRowConfig.tsx'
  * 本插件自己的注册行为不受影响。
  */
 export { AstudioPluginPage } from './AstudioPluginPage.tsx'
+
+/** 面板图标对外导出：dsh-connect-hub 的 tab 栏复用。 */
+export { ASTUDIO_ICON_DATA_URI } from './astudio-icon.ts'
 import { AstudioComposerBadge } from './AstudioComposerBadge.tsx'
 import { en, zh } from './locales.ts'
 import type { AstudioSettingsKey } from './locales.ts'
