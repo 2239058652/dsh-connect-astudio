@@ -74,6 +74,7 @@ dsh plugin --profile <你的 profile> add "C:\Users\22390\Desktop\dsh-plugins\ds
 - **模型可用性取决于账号**：目录列出 10 个，实际能不能调由账号决定；被拒时网关回 404 `model_not_found` 或 403，插件原样报出。
 - **Kimi-K2.8 不可用**：能调通、有 usage，但只输出 reasoning，`output_text` 恒为空（各种 effort / max_output_tokens 都试过）。建议在插件页模型表里直接取消勾选。
 - 只验证过 Windows；`ASTUDIO_STATE_DIR` 可改会话文件目录。
+- **发图要带全图片预算字段**：profile 是手工构造的，不走宿主 `resolveProfiles()`；DSH 0.2.3 起读的 `maxImageBytes` 与 `requestImageBudgetCount` 都写在 `src/adapter.ts` 的 profile 里（除数取 4，单图上限仍是 1 MiB）。漏掉 `requestImageBudgetCount` 会让单图上限算成 `NaN`，带图请求报 `Image request maxImageBytes must be a positive integer.`（`INVALID_ATTACHMENT_REF`）。
 
 ## 会话文件
 
@@ -83,4 +84,3 @@ dsh plugin --profile <你的 profile> add "C:\Users\22390\Desktop\dsh-plugins\ds
 ## License
 
 MIT
-

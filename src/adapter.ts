@@ -112,7 +112,10 @@ export function createAstudioAdapter(
     },
   })
   const provider: Provider = { ...base, getModels: models }
-  const profile: ResolvedPiAiProviderProfile = {
+  // `as unknown as` 与其他手搓 profile 的插件一致：本地 devDependency 的
+  // `dsh-llm-pi-ai` 类型是 0.2.1，不认识 0.2.3 起运行的 `maxImageBytes` /
+  // `requestImageBudgetCount`，但运行时用的是宿主安装的 0.3.0 副本。
+  const profile = {
     provider: ASTUDIO_PROVIDER,
     displayName: 'AStudio',
     streamIdleTimeoutMs: 1_200_000,
@@ -122,8 +125,13 @@ export function createAstudioAdapter(
     maxRequestImageBytes: 20_971_520,
     requestImagePixelBudget: 4_194_304,
     requestImageMaxBytes: 1_048_576,
+    // 手搓 resolved profile、不走宿主 resolveProfiles()：0.2.3 起读的新名字与
+    // 预算除数都要自己写。缺 `requestImageBudgetCount` 会让单图上限算成 NaN，
+    // 带图请求在附件层抛 `Image request maxImageBytes must be a positive integer.`。
+    maxImageBytes: 1_048_576,
+    requestImageBudgetCount: 4,
     piProvider: provider,
-  }
+  } as unknown as ResolvedPiAiProviderProfile
   let profiles = new Map([[ASTUDIO_PROVIDER, profile]])
   const adapter = new PiAiAdapter({
     profiles: () => profiles,
