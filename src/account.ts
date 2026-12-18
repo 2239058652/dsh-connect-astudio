@@ -28,8 +28,14 @@ export const ASTUDIO_ACCOUNT_BASE = 'https://agent.xfyun.cn/xingchen-studio/'
 /** SSO root that serves the WeChat QR flow. */
 export const ASTUDIO_SSO_BASE = 'https://sso.xfyun.cn/'
 
-/** Origin of the desktop backend: model catalog and inference gateway. */
-export const ASTUDIO_BACKEND_ORIGIN = 'https://astronstudio-api-volces-prod.xf-yun.com'
+/**
+ * Origin of the desktop backend: model catalog and inference gateway.
+ *
+ * AStudio 3.8.5 moved the `astronCodeApiUrl` here; the old
+ * `astronstudio-api-volces-prod.xf-yun.com` survives only as the app's legacy
+ * migration constant and already answers slowly (multi-second DNS).
+ */
+export const ASTUDIO_BACKEND_ORIGIN = 'https://astudio-api.xf-yun.com'
 
 /** The model catalog the desktop app reads. */
 export const ASTUDIO_CATALOG_URL = `${ASTUDIO_BACKEND_ORIGIN}/api/v1/model-manager/models`
@@ -131,23 +137,32 @@ export function accountCookie(session: Pick<StoredAstudioSession, 'ssoSessionId'
 export function accountHeaders(
   session: Pick<StoredAstudioSession, 'ssoSessionId' | 'accountId'>,
 ): Record<string, string> {
+  const clientType = studioClientType()
   return {
     accept: 'application/json, text/plain, */*',
     authorization: `ssoSessionId=${session.ssoSessionId}; account_id=${session.accountId}`,
     cookie: accountCookie(session),
-    clienttype: '23',
-    'x-client-type': 'web',
-    'web-v': '0.0.1',
-    'lang-code': 'zh',
-    referer: `${CONSOLE_ORIGIN}/overview/`,
+    // AStudio 3.8.5 sends its desktop identity on account calls too (observed
+    // on points/balance, membership/* and client-popups/pending): clientType 21
+    // on Windows, the app version for both version headers.
+    clientType,
+    studioVersion: ASTUDIO_STUDIO_VERSION,
+    clientVersion: ASTUDIO_CLIENT_VERSION,
+    'x-client-type': clientType,
   }
 }
 
-/** AStudio desktop client version the daily-reward call must claim to be. */
-export const ASTUDIO_STUDIO_VERSION = '3.6.0'
+/**
+ * AStudio desktop client version the account API must be told.
+ *
+ * AStudio 3.8.5 derives this from the app's own package version
+ * (`version.split('-')[0]`), and sends it as `studioVersion` / `clientVersion`
+ * on every iFlytek-domain request. Keep it in step with the installed client.
+ */
+export const ASTUDIO_STUDIO_VERSION = '3.8.5'
 
 /** Companion version header the app sends on every iFlytek domain. */
-export const ASTUDIO_CLIENT_VERSION = '3.6.0'
+export const ASTUDIO_CLIENT_VERSION = '3.8.5'
 
 /** `clientType` the account API expects per platform: Windows 21, macOS 22. */
 export function studioClientType(): string {
@@ -216,9 +231,17 @@ export function jwtExpiresAt(token: string): number | undefined {
  *   card can offer the QR form again.
  */
 export async function fetchModelBearerToken(session: StoredAstudioSession): Promise<string> {
+  const clientType = studioClientType()
   const payload = await readJson(new URL('auth/bearer-token', ASTUDIO_ACCOUNT_BASE).toString(), {
     method: 'POST',
-    headers: { accept: 'application/json', cookie: accountCookie(session) },
+    headers: {
+      accept: 'application/json',
+      cookie: accountCookie(session),
+      clientType,
+      studioVersion: ASTUDIO_STUDIO_VERSION,
+      clientVersion: ASTUDIO_CLIENT_VERSION,
+      'x-client-type': clientType,
+    },
   })
   if (payload === undefined) throw new Error('AStudio did not answer the token request')
   const code = envelopeCode(payload)
@@ -244,9 +267,9 @@ export function parseCatalog(payload: unknown): AstudioModel[] {
     const row = entry as Record<string, unknown>
     const id = text(row.slug)
     if (id === undefined) continue
-    // `visibility: hide` rows exist in the catalog but the app does not list
-    // them; honouring the same flag keeps the two pickers in step.
-    if (row.visibility === 'hide') continue
+    // `visibility: hide | none` rows exist in the catalog but the app does not
+    // list them; honouring the same flags keeps the two pickers in step.
+    if (row.visibility === 'hide' || row.visibility === 'none') continue
     if (row.supported_in_api === false) continue
     const levels = Array.isArray(row.supported_reasoning_levels)
       ? row.supported_reasoning_levels
@@ -254,14 +277,12 @@ export function parseCatalog(payload: unknown): AstudioModel[] {
         .filter((level): level is string => level !== undefined)
       : []
     const modalities = Array.isArray(row.input_modalities) ? row.input_modalities.filter(m => typeof m === 'string') : []
-    // `input_modalities` is not the whole story: the catalog reports every row
-    // as `["text"]` even for models the gateway happily reads images with
-    // (verified against xdeepseek-flash-in, which described a test PNG
-    // correctly). `supports_image_detail_original` is the flag that is actually
-    // set per model, so either signal opens the capability — a model that
-    // genuinely cannot see images rejects the request with `invalid_prompt`
-    // rather than silently ignoring the attachment.
-    const images = modalities.includes('image') || row.supports_image_detail_original === true
+    // Image input is decided by `input_modalities` alone. In the 3.8.5 catalog
+    // `supports_image_detail_original` is `true` for every model, including the
+    // text-only ones (observed: 11/11 true, only 2 with an `image` modality),
+    // so using it as a capability flag marks text-only models as vision models
+    // and their requests then fail upstream with `invalid_prompt`.
+    const images = modalities.includes('image')
     const defaultEffort = text(row.default_reasoning_level)
     models.push({
       id,
@@ -283,9 +304,9 @@ export function parseCatalog(payload: unknown): AstudioModel[] {
  * own picker renders, it states real context windows, and — unlike the console's
  * `bot/models/configs` rows — its slugs are exactly what the gateway accepts.
  *
- * The `clientType` / `studioVersion` pair is load-bearing: without it the
- * backend answers the reduced 7-model set it serves to unknown clients, and the
- * extra rows (GLM-5.3, Kimi-K2.8, …) never appear.
+ * The `clientType` / `studioVersion` / `clientVersion` triple is load-bearing:
+ * AStudio 3.8.5 sends all three on this request, and without them the backend
+ * answers the reduced model set it serves to unknown clients.
  *
  * @throws {AstudioSessionRejected} when the token is refused.
  */
@@ -297,6 +318,7 @@ export async function fetchCatalog(modelBearerToken: string): Promise<AstudioMod
       authorization: `Bearer ${modelBearerToken}`,
       clientType: studioClientType(),
       studioVersion: ASTUDIO_STUDIO_VERSION,
+      clientVersion: ASTUDIO_CLIENT_VERSION,
     },
   })
   if (payload === undefined) throw new Error('AStudio catalog did not answer')
@@ -414,11 +436,11 @@ export interface AstudioClaimResult {
 export async function claimDailyReward(session: StoredAstudioSession): Promise<AstudioClaimResult> {
   const before = await fetchPoints(session).catch(() => undefined)
   const headers = studioHeaders(session)
-  const clientType = studioClientType()
   const init = await readJson(new URL('tenant-app/v2/init-app', ASTUDIO_ACCOUNT_BASE).toString(), {
     method: 'POST',
-    headers: { ...headers, 'content-type': 'application/json' },
-    body: JSON.stringify({ clientType: Number(clientType), studioVersion: ASTUDIO_STUDIO_VERSION, clientVersion: ASTUDIO_CLIENT_VERSION }),
+    // AStudio 3.8.5 sends this with an empty body; the identity lives in the
+    // headers (studioHeaders above).
+    headers,
   })
   if (envelopeCode(init) === CODE_SESSION_INVALID) throw new AstudioSessionRejected('AStudio session expired')
 

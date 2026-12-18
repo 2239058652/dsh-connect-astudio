@@ -113,8 +113,9 @@ export function createAstudioAdapter(
   })
   const provider: Provider = { ...base, getModels: models }
   // `as unknown as` 与其他手搓 profile 的插件一致：本地 devDependency 的
-  // `dsh-llm-pi-ai` 类型是 0.2.1，不认识 0.2.3 起运行的 `maxImageBytes` /
-  // `requestImageBudgetCount`，但运行时用的是宿主安装的 0.3.0 副本。
+  // `dsh-llm-pi-ai` 类型较旧，而运行时用的是宿主安装的 0.3.0 副本。0.3.0 的
+  // PiAiAdapter 还会读 `maxRequestImages` / `imageOffloadCountQuantum`（宿主
+  // 默认 50 / 10），缺了它们图片超量时的卸载逻辑会拿到 undefined。
   const profile = {
     provider: ASTUDIO_PROVIDER,
     displayName: 'AStudio',
@@ -130,6 +131,8 @@ export function createAstudioAdapter(
     // 带图请求在附件层抛 `Image request maxImageBytes must be a positive integer.`。
     maxImageBytes: 1_048_576,
     requestImageBudgetCount: 4,
+    maxRequestImages: 50,
+    imageOffloadCountQuantum: 10,
     piProvider: provider,
   } as unknown as ResolvedPiAiProviderProfile
   let profiles = new Map([[ASTUDIO_PROVIDER, profile]])

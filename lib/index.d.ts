@@ -177,12 +177,18 @@ type AstudioQrPoll = {
 declare const ASTUDIO_ACCOUNT_BASE = "https://agent.xfyun.cn/xingchen-studio/";
 /** SSO root that serves the WeChat QR flow. */
 declare const ASTUDIO_SSO_BASE = "https://sso.xfyun.cn/";
-/** Origin of the desktop backend: model catalog and inference gateway. */
-declare const ASTUDIO_BACKEND_ORIGIN = "https://astronstudio-api-volces-prod.xf-yun.com";
+/**
+ * Origin of the desktop backend: model catalog and inference gateway.
+ *
+ * AStudio 3.8.5 moved the `astronCodeApiUrl` here; the old
+ * `astronstudio-api-volces-prod.xf-yun.com` survives only as the app's legacy
+ * migration constant and already answers slowly (multi-second DNS).
+ */
+declare const ASTUDIO_BACKEND_ORIGIN = "https://astudio-api.xf-yun.com";
 /** The model catalog the desktop app reads. */
-declare const ASTUDIO_CATALOG_URL = "https://astronstudio-api-volces-prod.xf-yun.com/api/v1/model-manager/models";
+declare const ASTUDIO_CATALOG_URL = "https://astudio-api.xf-yun.com/api/v1/model-manager/models";
 /** The inference gateway. */
-declare const ASTUDIO_GATEWAY_URL = "https://astronstudio-api-volces-prod.xf-yun.com/model-gateway/v1";
+declare const ASTUDIO_GATEWAY_URL = "https://astudio-api.xf-yun.com/model-gateway/v1";
 /** One model the gateway serves. */
 interface AstudioModel {
   /** Wire slug, e.g. `xopdsv4flash0731in`. */

@@ -2,7 +2,7 @@
   "name": "dsh-connect-astudio",
   "displayName": "DSH AStudio Connect",
   "description": "Sign in to AStudio (讯飞) by scanning a WeChat QR code and use its models in DeepSeek Harness — no desktop app, no API key.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",

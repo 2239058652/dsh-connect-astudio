@@ -9,11 +9,11 @@
  * @module dsh-connect-astudio/shim
  */
 
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 import { StringDecoder } from 'node:string_decoder'
-import { ASTUDIO_GATEWAY_URL } from './account.ts'
+import { ASTUDIO_CLIENT_VERSION, ASTUDIO_GATEWAY_URL, ASTUDIO_STUDIO_VERSION, studioClientType } from './account.ts'
 import type { AstudioCatalog } from './catalog.ts'
 import { loopbackHost, loopbackOrigin } from './loopback.ts'
 
@@ -238,12 +238,28 @@ export function createAstudioShim(options: AstudioShimOptions): AstudioShim {
     try {
       const body = await readBody(req)
       const credential = await options.credential()
+      // AStudio 3.8.5's own gateway request carries its desktop identity plus a
+      // session id (observed on /model-gateway/v1/responses). The gateway
+      // accepted requests without them, but sending them keeps the plugin
+      // aligned with the official client for routing/risk control.
+      //
+      // pi-ai stamps the DSH session id on the incoming request as `session-id`
+      // and in the body's `prompt_cache_key`; the official client sends the same
+      // id in both places. Reuse the caller's id instead of minting a new one
+      // per attempt, so retries and session affinity stay correlated.
+      const clientType = studioClientType()
+      const headerSessionId = req.headers['session-id']
+      const sessionId = (Array.isArray(headerSessionId) ? headerSessionId[0] : headerSessionId)?.trim() || randomUUID()
       const response = await fetch(`${ASTUDIO_GATEWAY_URL}/responses`, {
         method: 'POST',
         headers: {
           accept: 'text/event-stream',
           'content-type': 'application/json',
           authorization: `Bearer ${credential}`,
+          clientType,
+          studioVersion: ASTUDIO_STUDIO_VERSION,
+          clientVersion: ASTUDIO_CLIENT_VERSION,
+          'session-id': sessionId,
         },
         body,
         signal,
